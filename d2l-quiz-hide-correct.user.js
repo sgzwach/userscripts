@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         D2L Skip Questions Graded Correct in Quizzes
 // @namespace    http://github.com/sgzwach
-// @version      0.9
+// @version      0.10
 // @description  Any question marked correct should be minimized automatically, but can be expanded again
 // @author       shawn
 // @match        https://d2l.sdbor.edu/d2l/le/activities/iterator/*
@@ -19,6 +19,7 @@
     // result element -> signature of the state we last applied, so we only act on real changes
     // and never undo a question the user expanded/collapsed by hand
     const applied = new WeakMap();
+    const NUMERATOR_GRACE_MS = 2000;
 
     function shadowQ(el, sel) {
         return el && el.shadowRoot ? el.shadowRoot.querySelector(sel) : null;
@@ -73,13 +74,25 @@
             const den = score.getAttribute('score-denominator') || '';
             if (den === '') continue; // score not loaded yet
 
-            // includes the student, so a reused element for the next student is re-evaluated,
-            // and the numerator, so a late-arriving score is re-evaluated
-            const sig = attemptUser + '|' + num + '/' + den;
-            if (applied.get(result) === sig) continue;
-            applied.set(result, sig);
+            // Decide each question once per student, then leave it alone, so scores you
+            // enter while grading don't collapse the question under you.
+            const state = applied.get(result);
+            if (state && state.user === attemptUser && state.locked) continue;
 
-            wrapper.hidden = num !== '' && parseFloat(num) >= parseFloat(den);
+            if (num === '') {
+                // Either ungraded, or the numerator hasn't loaded yet. Give it a short grace
+                // period before deciding it's ungraded and locking it open.
+                if (!state || state.user !== attemptUser) {
+                    applied.set(result, { user: attemptUser, firstSeen: Date.now(), locked: false });
+                    wrapper.hidden = false;
+                } else if (Date.now() - state.firstSeen > NUMERATOR_GRACE_MS) {
+                    state.locked = true;
+                }
+                continue;
+            }
+
+            applied.set(result, { user: attemptUser, locked: true });
+            wrapper.hidden = parseFloat(num) >= parseFloat(den);
         }
     }
 
